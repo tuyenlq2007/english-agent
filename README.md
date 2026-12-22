@@ -8,7 +8,7 @@ English Agent is a static browser app for English speaking practice with Vietnam
 - Vietnamese meaning shown on screen
 - British English voice preference for prompts
 - Automatic listening after the agent speaks
-- Speech recognition with Whisper running in the browser (falls back to the browser's built-in recognition)
+- Speech recognition with OpenAI speech to text through the local server (falls back to the browser's built-in recognition)
 - The recognised words stay on screen for a moment before the next item starts
 - Three failed attempts before retrying later
 - Local progress saved in the browser with `localStorage`
@@ -100,9 +100,13 @@ Use unique `id` values. Set `type` to `word` or `sentence`.
 
 ## Speech Recognition and Privacy
 
-Answers are transcribed by the Whisper `whisper-base.en` model, which runs entirely in the browser through Transformers.js. Microphone audio is not uploaded anywhere. On first use the browser downloads the library from jsDelivr and the model files (about 80 MB) from Hugging Face, then caches them, so the first load needs Internet access. The recording stops automatically about 1.2 seconds after you finish speaking. If you pause a lot in the middle of a sentence, the app waits longer (up to 3 seconds).
+Each answer is recorded in the browser, then sent as a WAV file to the local server's `/api/transcribe` endpoint. The server forwards it to the OpenAI speech to text API and returns the text. Recordings are not stored.
 
-If Whisper cannot run (for example, no `AudioContext` or `Worker`), the app uses the browser's built-in speech recognition instead.
+To turn this on, copy `.env.example` to `.env.local` and fill in `OPENAI_API_KEY`. Git ignores `.env.local`. The key is read only by `server.js` and is never sent to the browser. The server reads only `.env.local`, not Windows environment variables. `OPENAI_TRANSCRIBE_MODEL` defaults to `gpt-transcribe`; `whisper-1` also works until OpenAI shuts it down on 2027-02-26.
+
+The recording stops automatically about 1.2 seconds after you finish speaking. If you pause a lot in the middle of a sentence, the app waits longer (up to 3 seconds).
+
+Without a key, or in a browser that cannot record audio, the app uses the browser's built-in speech recognition instead. In Chrome that sends audio to Google.
 
 ## Browser Notes
 

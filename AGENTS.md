@@ -9,7 +9,8 @@ Recommended layout:
 - `index.html` defines the practice UI.
 - `styles.css` contains responsive layout and visual styling.
 - `app.js` contains session state, text-to-speech, speech recognition, retry logic, and localStorage persistence.
-- `server.js` is the local static server used by the Windows launcher.
+- `server.js` is the local static server used by the Windows launcher. It also serves `/api/transcribe`, which forwards recordings to OpenAI speech to text with the key from `.env.local`.
+- `whisper-recognizer.js` records one answer from the microphone and posts it as WAV to `/api/transcribe`.
 - `run.bat` starts the app on Windows.
 - `data/books/index.json` is the book manifest; add each book file there.
 - `data/books/book-*.json` stores word/sentence data for each book.
@@ -48,4 +49,4 @@ Pull requests should include a short summary, verification steps, linked issues 
 
 ## Security & Configuration Tips
 
-Do not commit API keys, credentials, local logs, or generated caches. Speech data currently stays in the browser; do not add remote transcription without documenting privacy and configuration.
+Do not commit API keys, credentials, local logs, or generated caches. Recordings are sent to OpenAI through `/api/transcribe` when `OPENAI_API_KEY` is set in `.env.local`; keep the key server-side and document any change to where speech data goes.

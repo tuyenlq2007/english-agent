@@ -9,7 +9,22 @@ const messages = {
   unsupported: "Trình duyệt này chưa hỗ trợ nhận diện giọng nói. Bạn có thể dùng nút Mark correct hoặc Retry later.",
   noSpeech: "Mình chưa nghe thấy bạn. Hãy nói gần micrô hơn và thử lại.",
   permissionDenied: "Chưa thể dùng micrô. Hãy cho phép trang này truy cập micrô rồi thử lại.",
-  recognitionUnavailable: "Chưa thể nhận diện giọng nói. Hãy kiểm tra kết nối Internet (lần đầu cần tải mô hình) rồi thử lại."
+  microphone: "Không mở được micrô. Hãy kiểm tra micrô đã được cắm và không bị ứng dụng khác dùng.",
+  network: "Không gửi được bản ghi tới máy chủ. Hãy kiểm tra server.js vẫn đang chạy rồi thử lại.",
+  notConfigured: "Chưa có OPENAI_API_KEY trong .env.local. Đang dùng nhận diện giọng nói sẵn có của trình duyệt.",
+  invalidKey: "OPENAI_API_KEY trong .env.local không hợp lệ. Hãy kiểm tra lại khóa.",
+  quota: "Tài khoản OpenAI đã hết hạn mức. Hãy kiểm tra thanh toán trên platform.openai.com.",
+  recognitionUnavailable: "Chưa thể nhận diện giọng nói. Hãy kiểm tra kết nối Internet rồi thử lại."
+};
+
+const recognitionMessages = {
+  "no-speech": messages.noSpeech,
+  "permission-denied": messages.permissionDenied,
+  microphone: messages.microphone,
+  network: messages.network,
+  "not-configured": messages.notConfigured,
+  "invalid-key": messages.invalidKey,
+  quota: messages.quota
 };
 
 // How long the recognised words stay on screen before the next item starts.
@@ -28,6 +43,8 @@ const state = {
   started: false,
   listening: false,
   reviewing: false,
+  // True once the server confirms it has an OpenAI key; otherwise the browser's recognition is used.
+  serverRecognition: false,
   promptToken: 0,
   progress: loadProgress(),
   items: []
@@ -250,10 +267,8 @@ async function listenWithWhisper(item) {
       return;
     }
     el.transcript.textContent = "Bạn nói: ...";
-    el.agentMessage.textContent =
-      error.code === "no-speech" ? messages.noSpeech
-        : error.code === "permission-denied" ? messages.permissionDenied
-          : messages.recognitionUnavailable;
+    if (error.code === "not-configured") state.serverRecognition = false;
+    el.agentMessage.textContent = recognitionMessages[error.code] || messages.recognitionUnavailable;
     render();
   }
 }
@@ -262,7 +277,7 @@ function listen() {
   const item = currentItem();
   if (!item || state.listening || state.reviewing) return;
 
-  if (whisper.supported) {
+  if (whisper.supported && state.serverRecognition) {
     listenWithWhisper(item);
     return;
   }
@@ -341,16 +356,15 @@ async function reloadAgent() {
   await loadBooks();
 
 if (whisper.supported) {
-  // Download the Whisper model in the background so the first answer is not delayed.
+  // Ask the server whether it has an OpenAI key; without one, fall back to the browser's recognition.
   whisper
-    .warmUp((percent) => {
-      if (!state.started) el.agentMessage.textContent = `Đang tải mô hình Whisper (${Math.round(percent)}%)...`;
-    })
-    .then(() => {
-      if (!state.started) el.agentMessage.textContent = "Whisper đã sẵn sàng. Bấm Start để luyện nói.";
+    .isConfigured()
+    .then((configured) => {
+      state.serverRecognition = configured;
+      if (!configured && !state.started) el.agentMessage.textContent = messages.notConfigured;
     })
     .catch(() => {
-      if (!state.started) el.agentMessage.textContent = messages.recognitionUnavailable;
+      state.serverRecognition = false;
     });
 }
 }
