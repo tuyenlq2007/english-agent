@@ -6,7 +6,8 @@ const messages = {
   tryAgain: "Hãy thử lại.",
   retryLater: "Mình sẽ lưu mục này để bạn ôn lại lần sau.",
   finished: "Bạn đã hoàn thành buổi luyện tập.",
-  unsupported: "Trình duyệt này chưa hỗ trợ nhận diện giọng nói. Bạn có thể dùng nút Mark correct hoặc Retry later.",
+  unsupported: "Trình duyệt này chưa hỗ trợ nhận diện giọng nói. Hãy dùng Chrome hoặc Edge.",
+  recognitionFailed: "Không nghe rõ. Hãy thử lại.",
   noSpeech: "Mình chưa nghe thấy bạn. Hãy nói gần micrô hơn và thử lại.",
   permissionDenied: "Chưa thể dùng micrô. Hãy cho phép trang này truy cập micrô rồi thử lại.",
   microphone: "Không mở được micrô. Hãy kiểm tra micrô đã được cắm và không bị ứng dụng khác dùng.",
@@ -31,7 +32,7 @@ const recognitionMessages = {
 const reviewDelayMs = 2500;
 
 let books = [];
-const maxAttempts = 3;
+const maxAttempts = 2;
 const progressKey = "english-agent-progress-v2";
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
 
@@ -42,7 +43,10 @@ const state = {
   loadingBooks: true,
   started: false,
   listening: false,
+  speaking: false,
   reviewing: false,
+  // Shown in the error panel with a "Thử lại" button; null when there is no error.
+  error: null,
   // True once the server confirms it has an OpenAI key; otherwise the browser's recognition is used.
   serverRecognition: false,
   promptToken: 0,
@@ -59,14 +63,16 @@ const el = {
   agentMessage: document.querySelector("#agent-message"),
   itemType: document.querySelector("#item-type"),
   attemptCount: document.querySelector("#attempt-count"),
+  attemptDots: document.querySelector("#attempt-dots"),
+  attempts: document.querySelector("#attempts"),
   meaningText: document.querySelector("#meaning-text"),
   targetText: document.querySelector("#target-text"),
   transcript: document.querySelector("#transcript"),
-  startBtn: document.querySelector("#start-btn"),
-  speakBtn: document.querySelector("#speak-btn"),
-  listenBtn: document.querySelector("#listen-btn"),
-  correctBtn: document.querySelector("#correct-btn"),
-  skipBtn: document.querySelector("#skip-btn"),
+  replayBtn: document.querySelector("#replay-btn"),
+  micBtn: document.querySelector("#mic-btn"),
+  errorPanel: document.querySelector("#error-panel"),
+  errorText: document.querySelector("#error-text"),
+  errorRetryBtn: document.querySelector("#error-retry-btn"),
   reloadBtn: document.querySelector("#reload-btn"),
   queueList: document.querySelector("#queue-list")
 };
@@ -170,6 +176,8 @@ function resetSessionFromSelection() {
   state.started = false;
   state.listening = false;
   state.reviewing = false;
+  state.speaking = false;
+  state.error = null;
   whisper.stop();
   state.promptToken += 1;
   state.currentIndex = 0;
@@ -199,8 +207,47 @@ function speak(text, lang = "en-US", onEnd = null, preference = "default") {
   utterance.lang = lang;
   utterance.voice = selectVoice(lang, preference);
   utterance.rate = 0.82;
-  if (onEnd) utterance.onend = onEnd;
+  const done = () => {
+    if (state.speaking !== utterance) return;
+    state.speaking = false;
+    render();
+    if (onEnd) onEnd();
+  };
+  utterance.onend = done;
+  utterance.onerror = done;
+  state.speaking = utterance;
   window.speechSynthesis.speak(utterance);
+  render();
+}
+
+// Replay the target without starting the microphone afterwards.
+function replayCurrent() {
+  const item = currentItem();
+  if (!item || state.listening || state.speaking || state.reviewing) return;
+  state.promptToken += 1;
+  window.speechSynthesis.cancel();
+  speak(item.text, "en-GB", null, "british-female");
+}
+
+function showError(message) {
+  state.error = message;
+  el.agentMessage.textContent = message;
+  render();
+}
+
+function retryAfterError() {
+  state.error = null;
+  render();
+  listen();
+}
+
+// The big round button: starts (or restarts) the session, then records the answer.
+function onMicClick() {
+  if (!state.started || !currentItem()) {
+    startSession();
+    return;
+  }
+  listen();
 }
 
 function shouldAutoListen(token, itemId) {
@@ -213,6 +260,7 @@ function speakCurrent() {
   if (!item) return;
   const token = (state.promptToken += 1);
   window.speechSynthesis.cancel();
+  state.error = null;
   el.agentMessage.textContent = `${item.meaningVi}. ${messages.listenRepeat}`;
   speak(
     item.text,
@@ -254,7 +302,7 @@ async function listenWithWhisper(item) {
       if (status === "processing" && token === state.promptToken) {
         el.transcript.textContent = "Bạn nói: đang xử lý...";
       }
-    });
+    }, item.text);
     state.listening = false;
     if (token !== state.promptToken || currentItem() !== item) return;
     el.transcript.textContent = `Bạn nói: ${transcript}`;
@@ -268,14 +316,14 @@ async function listenWithWhisper(item) {
     }
     el.transcript.textContent = "Bạn nói: ...";
     if (error.code === "not-configured") state.serverRecognition = false;
-    el.agentMessage.textContent = recognitionMessages[error.code] || messages.recognitionUnavailable;
-    render();
+    showError(recognitionMessages[error.code] || messages.recognitionUnavailable);
   }
 }
 
 function listen() {
   const item = currentItem();
-  if (!item || state.listening || state.reviewing) return;
+  if (!item || state.listening || state.speaking || state.reviewing) return;
+  state.error = null;
 
   if (whisper.supported && state.serverRecognition) {
     listenWithWhisper(item);
@@ -283,8 +331,7 @@ function listen() {
   }
 
   if (!SpeechRecognition) {
-    el.agentMessage.textContent = messages.unsupported;
-    render();
+    showError(messages.unsupported);
     return;
   }
 
@@ -302,10 +349,14 @@ function listen() {
     handleResult(transcript);
   };
 
-  recognition.onerror = () => {
+  recognition.onerror = (event) => {
     state.listening = false;
-    el.agentMessage.textContent = "Không nghe rõ. Hãy thử lại.";
-    render();
+    if (event.error === "aborted") {
+      render();
+      return;
+    }
+    const code = event.error === "not-allowed" ? "permission-denied" : event.error;
+    showError(recognitionMessages[code] || messages.recognitionFailed);
   };
 
   recognition.onend = () => {
@@ -353,10 +404,15 @@ async function reloadAgent() {
   refreshVoices();
   el.transcript.textContent = "Bạn nói: ...";
   el.agentMessage.textContent = "Reloading agent...";
+  state.speaking = false;
+  state.error = null;
   await loadBooks();
+  checkServerRecognition();
+}
 
-if (whisper.supported) {
-  // Ask the server whether it has an OpenAI key; without one, fall back to the browser's recognition.
+// Ask the server whether it has an OpenAI key; without one, fall back to the browser's recognition.
+function checkServerRecognition() {
+  if (!whisper.supported) return;
   whisper
     .isConfigured()
     .then((configured) => {
@@ -366,7 +422,6 @@ if (whisper.supported) {
     .catch(() => {
       state.serverRecognition = false;
     });
-}
 }
 
 function handleResult(transcript) {
@@ -488,25 +543,36 @@ function render() {
 
   if (item) {
     el.itemType.textContent = `${book?.title || "Book"} / ${item.type}`;
-    el.attemptCount.textContent = `${item.attempts} / ${maxAttempts} attempts`;
+    el.attemptCount.textContent = `${item.attempts} / ${maxAttempts}`;
     el.meaningText.textContent = `${item.meaningVi}`;
     el.targetText.textContent = item.text;
   } else {
     el.itemType.textContent = state.loadingBooks ? "loading" : "done";
-    el.attemptCount.textContent = `${done} / ${state.items.length} complete`;
+    el.attemptCount.textContent = `0 / ${maxAttempts}`;
     el.meaningText.textContent = "";
     el.targetText.textContent = state.loadingBooks ? "Loading books..." : "Finished";
   }
 
   el.bookSelect.disabled = state.loadingBooks || sessionActive;
   el.startSelect.disabled = state.loadingBooks || sessionActive;
-  el.startBtn.disabled = state.loadingBooks || sessionActive || state.items.length === 0;
-  el.startBtn.textContent = state.started && !item ? "Start again" : "Start";
-  el.speakBtn.disabled = state.loadingBooks || !item || state.reviewing;
-  el.listenBtn.disabled = state.loadingBooks || !item || state.listening || state.reviewing;
-  el.correctBtn.disabled = state.loadingBooks || !item || state.reviewing;
-  el.skipBtn.disabled = state.loadingBooks || !item || state.reviewing;
-  el.listenBtn.textContent = state.listening ? "Listening..." : "Listen";
+  const busy = state.loadingBooks || state.listening || Boolean(state.speaking) || state.reviewing;
+  el.replayBtn.disabled = busy || !sessionActive;
+  el.micBtn.disabled = busy || state.items.length === 0;
+  el.micBtn.classList.toggle("recording", state.listening);
+  el.micBtn.setAttribute("aria-label",
+    !sessionActive ? "Bắt đầu luyện nói" : state.listening ? "Đang nghe" : "Bắt đầu thu âm");
+
+  const used = item ? item.attempts : 0;
+  el.attemptDots.innerHTML = "";
+  for (let index = 0; index < maxAttempts; index += 1) {
+    const dot = document.createElement("i");
+    if (index < used) dot.className = "used";
+    el.attemptDots.appendChild(dot);
+  }
+  el.attempts.setAttribute("aria-label", `Đã dùng ${used} trên ${maxAttempts} lượt đọc`);
+
+  el.errorPanel.hidden = !state.error;
+  el.errorText.textContent = state.error || "";
 
   renderQueue();
 }
@@ -523,11 +589,9 @@ el.startSelect.addEventListener("change", () => {
   resetSessionFromSelection();
 });
 
-el.startBtn.addEventListener("click", startSession);
-el.speakBtn.addEventListener("click", speakCurrent);
-el.listenBtn.addEventListener("click", listen);
-el.correctBtn.addEventListener("click", () => passCurrentItem(false));
-el.skipBtn.addEventListener("click", () => retryLater(false));
+el.replayBtn.addEventListener("click", replayCurrent);
+el.micBtn.addEventListener("click", onMicClick);
+el.errorRetryBtn.addEventListener("click", retryAfterError);
 el.reloadBtn.addEventListener("click", reloadAgent);
 
 refreshVoices();
@@ -536,4 +600,5 @@ if ("onvoiceschanged" in window.speechSynthesis) {
 }
 
 loadBooks();
+checkServerRecognition();
 

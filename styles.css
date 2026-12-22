@@ -188,11 +188,133 @@ h1 {
 }
 
 .controls {
+  align-items: center;
   border-top: 1px solid var(--line);
   display: grid;
-  gap: 10px;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
-  padding: 16px 24px;
+  gap: 16px;
+  grid-template-columns: 1fr auto 1fr;
+  padding: 20px 24px;
+}
+
+.replay-button {
+  border-radius: 999px;
+  justify-self: end;
+  padding: 0 22px;
+}
+
+.replay-button:not(:disabled):hover {
+  color: var(--green);
+}
+
+.mic-button {
+  background: var(--green);
+  border: 8px solid #dcefe4;
+  border-radius: 50%;
+  color: #fff;
+  height: 96px;
+  padding: 0;
+  transition: transform 0.15s ease, background 0.15s ease;
+  width: 96px;
+}
+
+.mic-button:not(:disabled):hover {
+  background: var(--green-dark);
+  border-color: #dcefe4;
+  transform: translateY(-2px);
+}
+
+.mic-button span {
+  display: block;
+  font-size: 2.25rem;
+  transform: rotate(180deg);
+}
+
+.mic-button.recording {
+  animation: pulse 1.4s infinite;
+  background: var(--red);
+  border-color: #f6dcdc;
+  opacity: 1;
+}
+
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(183, 53, 53, 0.35); }
+  50% { box-shadow: 0 0 0 14px rgba(183, 53, 53, 0); }
+}
+
+.attempts {
+  color: var(--muted);
+  font-size: 0.8rem;
+  justify-self: start;
+}
+
+.attempts > span {
+  display: block;
+  margin-bottom: 5px;
+}
+
+.attempts div {
+  display: inline-flex;
+  gap: 5px;
+  margin-right: 7px;
+}
+
+.attempts i {
+  background: var(--line);
+  border-radius: 50%;
+  height: 10px;
+  width: 10px;
+}
+
+.attempts i.used {
+  background: var(--red);
+}
+
+.attempts strong {
+  color: var(--ink);
+}
+
+.error-panel {
+  align-items: center;
+  background: #fdf1f1;
+  border: 1px solid #f0caca;
+  border-radius: 10px;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: 35px 1fr auto;
+  margin: 0 24px 16px;
+  padding: 12px 14px;
+}
+
+.error-panel[hidden] {
+  display: none;
+}
+
+.error-panel > span {
+  background: var(--red);
+  border-radius: 50%;
+  color: #fff;
+  display: grid;
+  font-weight: 800;
+  height: 35px;
+  place-items: center;
+  width: 35px;
+}
+
+.error-panel p {
+  color: #7d2626;
+  margin: 0;
+}
+
+.error-panel button {
+  border-color: var(--red);
+  color: #7d2626;
+  font-weight: 700;
+}
+
+.agent-tools {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0 24px 16px;
 }
 
 .queue {
@@ -250,7 +372,27 @@ h1 {
   }
 
   .controls {
-    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding: 16px 12px;
+  }
+
+  .replay-button {
+    font-size: 0.85rem;
+    padding: 0 12px;
+  }
+
+  .mic-button {
+    height: 82px;
+    width: 82px;
+  }
+
+  .error-panel {
+    grid-template-columns: 35px 1fr;
+    margin: 0 12px 16px;
+  }
+
+  .error-panel button {
+    grid-column: 1 / -1;
   }
 
   .setup-panel {

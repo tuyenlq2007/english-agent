@@ -9,6 +9,12 @@ const whisper = (() => {
   const minSilenceMs = 1200;
   const maxSilenceMs = 3000;
   const pauseFactor = 1.5;
+  // Until the learner has spoken for long enough to cover most of the target, a pause is
+  // treated as hesitation, not as the end of the answer, and we wait up to this long.
+  const hesitationSilenceMs = 3500;
+  // Rough voiced time a learner needs per word; the answer counts as "mostly said" at 60% of it.
+  const voicedMsPerWord = 300;
+  const mostlySaidRatio = 0.6;
   const noSpeechMs = 8000;
   const maxMs = 40000;
 
@@ -67,7 +73,12 @@ const whisper = (() => {
     return buffer;
   }
 
-  async function record(currentToken) {
+  function countWords(text) {
+    return String(text || "").trim().split(/\s+/).filter(Boolean).length;
+  }
+
+  async function record(currentToken, expectedWords) {
+    const expectedVoicedMs = expectedWords * voicedMsPerWord * mostlySaidRatio;
     let stream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({
@@ -92,6 +103,7 @@ const whisper = (() => {
     let elapsedMs = 0;
     let silentMs = 0;
     let longestPauseMs = 0;
+    let voicedMs = 0;
     let speechStarted = false;
 
     return new Promise((resolve, reject) => {
@@ -131,10 +143,14 @@ const whisper = (() => {
           if (speechStarted) longestPauseMs = Math.max(longestPauseMs, silentMs);
           speechStarted = true;
           silentMs = 0;
+          voicedMs += chunkMs;
         } else {
           silentMs += chunkMs;
         }
-        const allowedSilenceMs = Math.min(maxSilenceMs, Math.max(minSilenceMs, longestPauseMs * pauseFactor));
+        const hesitating = voicedMs < expectedVoicedMs;
+        const allowedSilenceMs = hesitating
+          ? hesitationSilenceMs
+          : Math.min(maxSilenceMs, Math.max(minSilenceMs, longestPauseMs * pauseFactor));
         if (speechStarted && silentMs >= allowedSilenceMs) finish("finish");
         else if (!speechStarted && elapsedMs >= noSpeechMs) finish("no-speech");
         else if (elapsedMs >= maxMs) finish(speechStarted ? "finish" : "no-speech");
@@ -185,11 +201,12 @@ const whisper = (() => {
     request = null;
   }
 
-  async function listen(onStatus) {
+  // `target` is the expected answer; its length decides how long a pause may be.
+  async function listen(onStatus, target) {
     if (!supported) throw new WhisperError("unavailable");
     stop();
     const currentToken = token;
-    const audio = await record(currentToken);
+    const audio = await record(currentToken, countWords(target));
     if (currentToken !== token) throw new WhisperError("aborted");
     if (onStatus) onStatus("processing");
     let text;

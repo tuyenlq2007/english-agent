@@ -10,7 +10,7 @@ English Agent is a static browser app for English speaking practice with Vietnam
 - Automatic listening after the agent speaks
 - Speech recognition with OpenAI speech to text through the local server (falls back to the browser's built-in recognition)
 - The recognised words stay on screen for a moment before the next item starts
-- Three failed attempts before retrying later
+- Two failed attempts before retrying later
 - Local progress saved in the browser with `localStorage`
 
 ## Install Node.js on Windows
@@ -104,7 +104,9 @@ Each answer is recorded in the browser, then sent as a WAV file to the local ser
 
 To turn this on, copy `.env.example` to `.env.local` and fill in `OPENAI_API_KEY`. Git ignores `.env.local`. The key is read only by `server.js` and is never sent to the browser. The server reads only `.env.local`, not Windows environment variables. `OPENAI_TRANSCRIBE_MODEL` defaults to `gpt-transcribe`; `whisper-1` also works until OpenAI shuts it down on 2027-02-26.
 
-The recording stops automatically about 1.2 seconds after you finish speaking. If you pause a lot in the middle of a sentence, the app waits longer (up to 3 seconds).
+The recording stops automatically about 1.2 seconds after you finish speaking. Until you have spoken long enough to cover most of the target (about 0.18 seconds of voice per word), a pause counts as hesitation and the app waits up to 3.5 seconds before stopping.
+
+Controls: the round microphone button starts the session and records an answer, **Phát lại** replays the target, the **Lượt đọc** dots show attempts used, and **Thử lại** appears when recognition fails. **Reload agent** reloads the books.
 
 Without a key, or in a browser that cannot record audio, the app uses the browser's built-in speech recognition instead. In Chrome that sends audio to Google.
 

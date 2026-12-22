@@ -32,23 +32,33 @@
         </section>
 
         <section class="target-area" aria-live="polite">
-          <p id="agent-message" class="agent-message">Bấm bắt đầu để luyện nói.</p>
+          <p id="agent-message" class="agent-message">Bấm nút micrô để bắt đầu luyện nói.</p>
           <div class="target-meta">
             <span id="item-type">word</span>
-            <span id="attempt-count">0 / 3 attempts</span>
           </div>
           <p id="meaning-text" class="meaning-text">Nghĩa: thoải mái</p>
           <h2 id="target-text">comfortable</h2>
           <p id="transcript" class="transcript">Bạn nói: ...</p>
         </section>
 
+        <div id="error-panel" class="error-panel" role="alert" hidden>
+          <span aria-hidden="true">!</span>
+          <p id="error-text"></p>
+          <button id="error-retry-btn" type="button">Thử lại</button>
+        </div>
+
         <section class="controls" aria-label="Practice controls">
-          <button id="start-btn" class="primary">Start</button>
-          <button id="speak-btn">Speak target</button>
-          <button id="listen-btn">Listen</button>
-          <button id="correct-btn">Mark correct</button>
-          <button id="skip-btn">Retry later</button>
-          <button id="reload-btn">Reload agent</button>
+          <button id="replay-btn" class="replay-button" type="button"><span aria-hidden="true">◖))</span> Phát lại</button>
+          <button id="mic-btn" class="mic-button" type="button" aria-label="Bắt đầu luyện nói"><span aria-hidden="true">♩</span></button>
+          <div id="attempts" class="attempts">
+            <span>Lượt đọc</span>
+            <div id="attempt-dots"></div>
+            <strong id="attempt-count">0 / 2</strong>
+          </div>
+        </section>
+
+        <section class="agent-tools" aria-label="Agent tools">
+          <button id="reload-btn" type="button">Reload agent</button>
         </section>
 
         <section class="queue" aria-label="Practice queue">

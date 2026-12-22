@@ -39,7 +39,7 @@ Use camelCase for JavaScript variables and functions. Use lowercase, hyphenated 
 
 Add tests for new behavior and regressions once a test runner is introduced. Prioritize normalization, pass/fail matching, attempt counting, and retry persistence.
 
-Before opening a pull request, run `node --check app.js`, `node --check server.js`, validate book JSON, and manually verify the start, speak, listen, correct, and retry-later flows in a browser.
+Before opening a pull request, run `node --check app.js`, `node --check server.js`, validate book JSON, and manually verify the microphone (start and record), Phát lại, Thử lại, and automatic retry-later flows in a browser, including a mid-sentence pause.
 
 ## Commit & Pull Request Guidelines
 
