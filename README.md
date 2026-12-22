@@ -108,7 +108,11 @@ The recording stops automatically about 1.2 seconds after you finish speaking. U
 
 Controls: the round microphone button starts the session and records an answer, **Phát lại** replays the target, the **Lượt đọc** dots show attempts used, and **Thử lại** appears when recognition fails. **Reload agent** reloads the books.
 
-Without a key, or in a browser that cannot record audio, the app uses the browser's built-in speech recognition instead. In Chrome that sends audio to Google.
+Without a key, or in a browser that cannot record audio, the app uses the browser's built-in speech recognition instead, with the same pause handling. In Chrome that sends audio to Google.
+
+### Netlify
+
+`netlify.toml` publishes the repository root as a static site, and `netlify/functions/transcribe.mjs` serves `/api/transcribe` there. Set `OPENAI_API_KEY` (and optionally `OPENAI_TRANSCRIBE_MODEL`) in the site's environment variables, then redeploy. The site is public, so anyone with the link can spend the key through the app: the function allows 30 requests per minute per IP, and you should set a spending limit in your OpenAI account.
 
 ## Browser Notes
 

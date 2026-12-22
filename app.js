@@ -178,7 +178,7 @@ function resetSessionFromSelection() {
   state.reviewing = false;
   state.speaking = false;
   state.error = null;
-  whisper.stop();
+  stopListening();
   state.promptToken += 1;
   state.currentIndex = 0;
   state.items = createSessionItems();
@@ -335,36 +335,87 @@ function listen() {
     return;
   }
 
-  recognition = new SpeechRecognition();
-  recognition.lang = "en-US";
-  recognition.interimResults = false;
-  recognition.maxAlternatives = 1;
+  listenWithBrowser(item);
+}
+
+// Fallback when OpenAI is not available: the browser's own recognition (Chrome sends audio to Google).
+// Chrome ends on the first pause by itself, so listen continuously and decide the end ourselves,
+// with the same hesitation rule as whisper-recognizer.js.
+const browserNoSpeechMs = 8000;
+const browserEndSilenceMs = 1200;
+const browserHesitationMs = 3500;
+
+function countWords(text) {
+  return String(text || "").trim().split(/\s+/).filter(Boolean).length;
+}
+
+function listenWithBrowser(item) {
+  const token = state.promptToken;
+  const targetWords = countWords(item.text);
+  const session = new SpeechRecognition();
+  recognition = session;
+  session.lang = "en-US";
+  session.continuous = true;
+  session.interimResults = true;
+  session.maxAlternatives = 1;
   state.listening = true;
   item.status = "practicing";
+  el.transcript.textContent = "Bạn nói: đang nghe...";
   render();
 
-  recognition.onresult = (event) => {
-    const transcript = event.results[0][0].transcript;
-    el.transcript.textContent = `Bạn nói: ${transcript}`;
-    handleResult(transcript);
+  let heard = "";
+  let failure = null;
+  let timer = null;
+  const current = () => token === state.promptToken && recognition === session && currentItem() === item;
+  const waitFor = (ms) => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => session.stop(), ms);
+  };
+  waitFor(browserNoSpeechMs);
+
+  session.onresult = (event) => {
+    heard = Array.from(event.results, (result) => result[0].transcript).join(" ").replace(/\s+/g, " ").trim();
+    if (!current()) return;
+    el.transcript.textContent = `Bạn nói: ${heard || "đang nghe..."}`;
+    // Until most of the target has been said, a pause is a hesitation, not the end of the answer.
+    const mostlySaid = countWords(heard) >= Math.ceil(targetWords * 0.6);
+    waitFor(mostlySaid ? browserEndSilenceMs : browserHesitationMs);
   };
 
-  recognition.onerror = (event) => {
+  session.onerror = (event) => {
+    failure = event.error;
+  };
+
+  session.onend = () => {
+    window.clearTimeout(timer);
+    if (recognition === session) recognition = null;
+    if (!current()) return;
     state.listening = false;
-    if (event.error === "aborted") {
+    if (heard) {
+      handleResult(heard);
+      return;
+    }
+    if (failure === "aborted") {
       render();
       return;
     }
-    const code = event.error === "not-allowed" ? "permission-denied" : event.error;
+    const code = failure === "not-allowed" || failure === "service-not-allowed" ? "permission-denied"
+      : !failure || failure === "no-speech" ? "no-speech" : failure;
     showError(recognitionMessages[code] || messages.recognitionFailed);
   };
 
-  recognition.onend = () => {
-    state.listening = false;
-    render();
-  };
+  session.start();
+}
 
-  recognition.start();
+// Stops whichever recogniser is running, without handling its result.
+function stopListening() {
+  whisper.stop();
+  if (recognition) {
+    const session = recognition;
+    recognition = null;
+    session.abort();
+  }
+  state.listening = false;
 }
 
 function updateProgress(item) {
@@ -395,12 +446,9 @@ function repeatCurrentItem() {
 }
 
 async function reloadAgent() {
-  if (recognition && state.listening) {
-    recognition.abort();
-  }
   state.promptToken += 1;
   state.reviewing = false;
-  whisper.stop();
+  stopListening();
   refreshVoices();
   el.transcript.textContent = "Bạn nói: ...";
   el.agentMessage.textContent = "Reloading agent...";

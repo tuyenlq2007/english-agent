@@ -1,0 +1,6 @@
+[build]
+  # Static site: no build step, serve the repository root.
+  publish = "."
+
+[functions]
+  directory = "netlify/functions"
