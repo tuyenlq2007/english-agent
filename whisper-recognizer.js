@@ -1,6 +1,8 @@
-// Records one utterance from the microphone and transcribes it with Whisper (see whisper-worker.js).
+// Records one utterance from the microphone and transcribes it with OpenAI through our own
+// /api/transcribe endpoint (see server.js). The API key stays on the server.
 // Exposes a global `whisper` object. `whisper.supported` is false in browsers without the needed APIs.
 const whisper = (() => {
+  const endpoint = "/api/transcribe";
   const sampleRate = 16000;
   const speechThreshold = 0.012;
   // Auto end-of-speech: wait ~1.2s of silence, longer (up to 3s) for speakers who pause mid-sentence.
@@ -11,17 +13,12 @@ const whisper = (() => {
   const maxMs = 40000;
 
   const supported =
-    typeof Worker !== "undefined" &&
     typeof AudioContext !== "undefined" &&
     Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
-  let worker = null;
-  let ready = null;
-  let nextId = 1;
   let token = 0;
   let cancelRecording = null;
-  let onProgress = null;
-  const pending = new Map();
+  let request = null;
 
   class WhisperError extends Error {
     constructor(code) {
@@ -30,51 +27,44 @@ const whisper = (() => {
     }
   }
 
-  function getWorker() {
-    if (worker) return worker;
-    worker = new Worker("whisper-worker.js", { type: "module" });
-    worker.onmessage = (event) => {
-      const message = event.data;
-      if (message.type === "progress" && onProgress) onProgress(message.progress);
-      if (message.type === "result" && pending.has(message.id)) {
-        pending.get(message.id).resolve(message.text);
-        pending.delete(message.id);
-      }
-      if (message.type === "error" && pending.has(message.id)) {
-        pending.get(message.id).reject(new WhisperError("unavailable"));
-        pending.delete(message.id);
-      }
-    };
-    return worker;
-  }
-
-  function warmUp(progressCallback) {
-    if (!supported) return Promise.reject(new WhisperError("unavailable"));
-    onProgress = progressCallback || null;
-    if (ready) return ready;
-    const target = getWorker();
-    ready = new Promise((resolve, reject) => {
-      const listener = (event) => {
-        const message = event.data;
-        if (message.type === "ready") {
-          target.removeEventListener("message", listener);
-          resolve();
-        } else if (message.type === "error" && message.id === undefined) {
-          target.removeEventListener("message", listener);
-          ready = null;
-          reject(new WhisperError("unavailable"));
-        }
-      };
-      target.addEventListener("message", listener);
-      target.postMessage({ type: "load" });
-    });
-    return ready;
+  // Whether the server has an OpenAI key. Rejects when the endpoint cannot be reached.
+  async function isConfigured() {
+    const response = await fetch(endpoint);
+    if (!response.ok) throw new WhisperError("unavailable");
+    const body = await response.json();
+    return Boolean(body.configured);
   }
 
   function rms(samples) {
     let sum = 0;
     for (let index = 0; index < samples.length; index += 1) sum += samples[index] * samples[index];
     return Math.sqrt(sum / samples.length);
+  }
+
+  // Encode mono samples (-1 to 1) as a 16-bit PCM WAV file.
+  function encodeWav(samples) {
+    const buffer = new ArrayBuffer(44 + samples.length * 2);
+    const view = new DataView(buffer);
+    const writeText = (offset, text) => {
+      for (let index = 0; index < text.length; index += 1) view.setUint8(offset + index, text.charCodeAt(index));
+    };
+    writeText(0, "RIFF");
+    view.setUint32(4, 36 + samples.length * 2, true);
+    writeText(8, "WAVEfmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, sampleRate, true);
+    view.setUint32(28, sampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeText(36, "data");
+    view.setUint32(40, samples.length * 2, true);
+    samples.forEach((sample, index) => {
+      const clamped = Math.max(-1, Math.min(1, sample));
+      view.setInt16(44 + index * 2, Math.round(clamped * 32767), true);
+    });
+    return buffer;
   }
 
   async function record(currentToken) {
@@ -85,11 +75,18 @@ const whisper = (() => {
       });
     } catch (error) {
       const denied = error && (error.name === "NotAllowedError" || error.name === "SecurityError");
-      throw new WhisperError(denied ? "permission-denied" : "unavailable");
+      throw new WhisperError(denied ? "permission-denied" : "microphone");
     }
 
-    const context = new AudioContext({ sampleRate });
-    const source = context.createMediaStreamSource(stream);
+    let context;
+    let source;
+    try {
+      context = new AudioContext({ sampleRate });
+      source = context.createMediaStreamSource(stream);
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      throw new WhisperError("microphone");
+    }
     const processor = context.createScriptProcessor(4096, 1, 1);
     const chunks = [];
     let elapsedMs = 0;
@@ -147,17 +144,36 @@ const whisper = (() => {
     });
   }
 
-  function transcribe(audio) {
-    const id = nextId;
-    nextId += 1;
-    const target = getWorker();
-    return new Promise((resolve, reject) => {
-      pending.set(id, { resolve, reject });
-      target.postMessage({ type: "transcribe", id, audio }, [audio.buffer]);
-    });
+  // Turn a failed response into the most specific cause we can show the learner.
+  async function responseError(response) {
+    const body = await response.json().catch(() => null);
+    const code = body && body.error;
+    if (code === "not-configured" || code === "invalid-key" || code === "quota") return new WhisperError(code);
+    return new WhisperError("unavailable");
   }
 
-  // Whisper emits tags such as [BLANK_AUDIO] or (silence) for non-speech audio.
+  async function transcribe(audio) {
+    const controller = new AbortController();
+    request = controller;
+    let response;
+    try {
+      response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "audio/wav" },
+        body: encodeWav(audio),
+        signal: controller.signal
+      });
+    } catch {
+      throw new WhisperError(controller.signal.aborted ? "aborted" : "network");
+    } finally {
+      if (request === controller) request = null;
+    }
+    if (!response.ok) throw await responseError(response);
+    const body = await response.json();
+    return body.text || "";
+  }
+
+  // Whisper-family models emit tags such as [BLANK_AUDIO] or (silence) for non-speech audio.
   function cleanText(text) {
     return text.replace(/\[[^\]]*\]|\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   }
@@ -165,6 +181,8 @@ const whisper = (() => {
   function stop() {
     token += 1;
     if (cancelRecording) cancelRecording();
+    if (request) request.abort();
+    request = null;
   }
 
   async function listen(onStatus) {
@@ -176,7 +194,6 @@ const whisper = (() => {
     if (onStatus) onStatus("processing");
     let text;
     try {
-      await warmUp();
       text = cleanText(await transcribe(audio));
     } catch (error) {
       throw error instanceof WhisperError ? error : new WhisperError("unavailable");
@@ -186,5 +203,5 @@ const whisper = (() => {
     return text;
   }
 
-  return { supported, warmUp, listen, stop };
+  return { supported, isConfigured, listen, stop };
 })();
